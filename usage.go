@@ -56,7 +56,8 @@ type modelUsage struct {
 
 type period struct {
 	totals
-	Models []modelUsage `json:"models"`
+	WorkSeconds int64        `json:"work_seconds"`
+	Models      []modelUsage `json:"models"`
 }
 
 type snapshot struct {
@@ -70,9 +71,12 @@ type snapshot struct {
 type record struct {
 	Timestamp time.Time `json:"timestamp"`
 	Payload   struct {
-		Type  string `json:"type"`
-		Model string `json:"model"`
-		Info  *struct {
+		Type       string `json:"type"`
+		Model      string `json:"model"`
+		TurnID     string `json:"turn_id"`
+		StartedAt  int64  `json:"started_at"`
+		DurationMS int64  `json:"duration_ms"`
+		Info       *struct {
 			Total *usage `json:"total_token_usage"`
 			Last  *usage `json:"last_token_usage"`
 		} `json:"info"`
@@ -129,6 +133,7 @@ func summarize(root string, now time.Time) (snapshot, error) {
 	tomorrow := today.AddDate(0, 0, 1)
 	byToday, byWeek, byAll := accumulator{}, accumulator{}, accumulator{}
 	seen := make(map[eventKey]struct{})
+	var work []workInterval
 
 	for _, dir := range []string{"sessions", "archived_sessions"} {
 		parent := filepath.Join(root, dir)
@@ -155,6 +160,8 @@ func summarize(root string, now time.Time) (snapshot, error) {
 						byToday.add(model, tokens, cost, priced)
 					}
 				}
+			}, func(interval workInterval) {
+				work = append(work, interval)
 			})
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // An open session may have been archived during the walk.
@@ -172,16 +179,31 @@ func summarize(root string, now time.Time) (snapshot, error) {
 	}
 
 	report.Today, report.Week, report.All = byToday.result(), byWeek.result(), byAll.result()
+	sort.Slice(work, func(i, j int) bool { return work[i].start.Before(work[j].start) })
+	report.Today.WorkSeconds = workSeconds(work, today, now)
+	report.Week.WorkSeconds = workSeconds(work, week, now)
+	report.All.WorkSeconds = workSeconds(work, time.Time{}, now)
 	return report, nil
 }
 
-var (
-	turnMarker  = []byte(`"turn_context"`)
-	startMarker = []byte(`"task_started"`)
-	tokenMarker = []byte(`"token_count"`)
-)
+var recordMarkers = [][]byte{
+	[]byte(`"turn_context"`),
+	[]byte(`"task_started"`),
+	[]byte(`"task_complete"`),
+	[]byte(`"turn_aborted"`),
+	[]byte(`"token_count"`),
+}
 
-func scanRollout(path string, visit func(time.Time, string, usage, eventKey)) (int, error) {
+func relevantRecord(line []byte) bool {
+	for _, marker := range recordMarkers {
+		if bytes.Contains(line, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func scanRollout(path string, visitUsage func(time.Time, string, usage, eventKey), visitWork func(workInterval)) (int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -191,12 +213,12 @@ func scanRollout(path string, visit func(time.Time, string, usage, eventKey)) (i
 	reader := bufio.NewReaderSize(file, 128*1024)
 	var previous usage
 	model := "Unknown model"
+	starts := make(map[string]time.Time)
 	skipped := 0
 	for {
 		line, err := reader.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
-			relevant := bytes.Contains(line, turnMarker) || bytes.Contains(line, startMarker) || bytes.Contains(line, tokenMarker)
-			if relevant {
+			if relevantRecord(line) {
 				// Large context records can contain instructions before their model field.
 				full := append([]byte(nil), line...)
 				for errors.Is(err, bufio.ErrBufferFull) && len(full) < 8*1024*1024 {
@@ -219,17 +241,26 @@ func scanRollout(path string, visit func(time.Time, string, usage, eventKey)) (i
 			return skipped, err
 		}
 
-		if bytes.Contains(line, tokenMarker) || bytes.Contains(line, turnMarker) || bytes.Contains(line, startMarker) {
+		if relevantRecord(line) {
 			var event record
 			if json.Unmarshal(line, &event) != nil {
 				if err == nil {
 					skipped++
 				}
 			} else if event.Type == "turn_context" || (event.Type == "event_msg" && event.Payload.Type == "task_started") {
+				if event.Type == "event_msg" && event.Payload.TurnID != "" && !event.Timestamp.IsZero() {
+					starts[event.Payload.TurnID] = event.Timestamp
+				}
 				if event.Payload.Model != "" {
 					model = event.Payload.Model
 				} else if event.Type == "event_msg" {
 					model = "Unknown model"
+				}
+			} else if event.Type == "event_msg" && (event.Payload.Type == "task_complete" || event.Payload.Type == "turn_aborted") {
+				interval := closedWork(event, starts[event.Payload.TurnID])
+				delete(starts, event.Payload.TurnID)
+				if !interval.start.IsZero() && interval.end.After(interval.start) {
+					visitWork(interval)
 				}
 			} else if event.Type == "event_msg" && event.Payload.Type == "token_count" && event.Payload.Info != nil {
 				info := event.Payload.Info
@@ -247,7 +278,7 @@ func scanRollout(path string, visit func(time.Time, string, usage, eventKey)) (i
 						if info.Last != nil {
 							key.Last = *info.Last
 						}
-						visit(event.Timestamp, model, delta, key)
+						visitUsage(event.Timestamp, model, delta, key)
 					}
 				}
 			}

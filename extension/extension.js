@@ -10,7 +10,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    APP_ID, REFRESH_SECONDS, formatCount, formatEstimate, installedCollector, readReport,
+    APP_ID, REFRESH_SECONDS, formatCount, formatDuration, formatEstimate, installedCollector, readReport,
 } from './report.js';
 
 export default class TokenMeterExtension extends Extension {
@@ -67,15 +67,24 @@ export default class TokenMeterExtension extends Extension {
                 return;
 
             const cost = formatEstimate(today);
-            const count = formatCount(today.total_tokens, true);
-            this._label.set_text(files === 0 ? 'Codex —'
-                : cost === 'Unavailable' ? count + ' tok' : count + ' tok · ' + cost);
+            const summary = [
+                formatCount(today.total_tokens, true) + ' tok',
+                formatDuration(today.work_seconds),
+            ];
+            if (cost !== 'Unavailable')
+                summary.push(cost);
+            this._label.set_text(files === 0 ? 'Codex —' : summary.join(' · '));
             for (const [item, name, usage] of [
                 [this._today, 'Today', today],
                 [this._week, 'Last 7 days', week],
                 [this._all, 'All time', all],
             ]) {
-                item.label.set_text(name + '   ' + formatCount(usage.total_tokens) + ' tokens   ' + formatEstimate(usage));
+                item.label.set_text([
+                    name,
+                    formatCount(usage.total_tokens) + ' tokens',
+                    formatDuration(usage.work_seconds),
+                    formatEstimate(usage),
+                ].join('   '));
                 item.actor.show();
             }
 

@@ -18,6 +18,19 @@ export function formatCount(value, compact = false) {
     return (compact ? compactCounts : counts).format(value);
 }
 
+export function formatDuration(seconds) {
+    if (seconds === undefined)
+        return '—';
+    if (seconds < 60)
+        return counts.format(seconds) + 's';
+
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return hours > 0
+        ? counts.format(hours) + 'h ' + counts.format(minutes) + 'm'
+        : counts.format(minutes) + 'm';
+}
+
 export function formatEstimate(usage) {
     if (usage.total_tokens > 0 && usage.total_tokens === usage.unpriced_tokens)
         return 'Unavailable';

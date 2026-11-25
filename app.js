@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
 import {
-    APP_ID, REFRESH_SECONDS, formatCount, formatEstimate, readReport,
+    APP_ID, REFRESH_SECONDS, formatCount, formatDuration, formatEstimate, readReport,
 } from './extension/report.js';
 
 const directory = Gio.File.new_for_uri(import.meta.url).get_parent();
@@ -70,20 +70,23 @@ app.connect('activate', () => {
 
     const overview = new Adw.PreferencesGroup();
     content.append(overview);
-    const metrics = {};
-    for (const [key, label] of [
-        ['total_tokens', 'Total tokens'],
-        ['input_tokens', 'Input tokens'],
-        ['cached_input_tokens', 'Cached input tokens'],
-        ['cache_write_input_tokens', 'Cache-write tokens'],
-        ['output_tokens', 'Output tokens'],
-        ['estimated_usd', 'Estimated API cost'],
+    const metrics = [];
+    for (const [label, format, subtitle] of [
+        ['Total tokens', usage => formatCount(usage.total_tokens)],
+        ['Active work time', usage => formatDuration(usage.work_seconds), 'Completed and interrupted Codex turns'],
+        ['Input tokens', usage => formatCount(usage.input_tokens)],
+        ['Cached input tokens', usage => formatCount(usage.cached_input_tokens)],
+        ['Cache-write tokens', usage => formatCount(usage.cache_write_input_tokens)],
+        ['Output tokens', usage => formatCount(usage.output_tokens)],
+        ['Estimated API cost', formatEstimate],
     ]) {
         const row = new Adw.ActionRow({title: label});
+        if (subtitle)
+            row.set_subtitle(subtitle);
         const value = new Gtk.Label({label: '—', css_classes: ['numeric']});
         row.add_suffix(value);
         overview.add(row);
-        metrics[key] = value;
+        metrics.push({value, format});
     }
 
     const models = new Adw.PreferencesGroup({title: 'By model'});
@@ -108,11 +111,8 @@ app.connect('activate', () => {
         }
 
         const usage = report[periods[range.get_selected()]];
-        for (const [key, label] of Object.entries(metrics)) {
-            label.set_label(key === 'estimated_usd'
-                ? formatEstimate(usage)
-                : formatCount(usage[key]));
-        }
+        for (const {value, format} of metrics)
+            value.set_label(format(usage));
         for (const model of usage.models) {
             const row = new Adw.ActionRow();
             row.set_use_markup(false);

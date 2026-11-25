@@ -6,7 +6,7 @@ APP_ID = io.github.efesener_cs.TokenMeter
 
 all: build/token-meter
 
-build/token-meter: go.mod main.go usage.go pricing.go
+build/token-meter: go.mod main.go usage.go pricing.go work.go
 	mkdir -p build
 	go build -trimpath -o $@ .
 
@@ -18,7 +18,7 @@ install: build/token-meter
 	install -m 755 build/token-meter "$(APP_DIR)/token-meter"
 	install -m 644 app.js "$(APP_DIR)/app.js"
 	install -m 644 extension/report.js "$(APP_DIR)/extension/report.js"
-	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Token Meter' 'Comment=View Codex token usage and estimated API cost' 'Exec=gjs -m "$(APP_DIR)/app.js"' 'Icon=utilities-system-monitor' 'Categories=Utility;' > "$(DATA_HOME)/applications/$(APP_ID).desktop"
+	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Token Meter' 'Comment=View Codex token usage, work time, and estimated API cost' 'Exec=gjs -m "$(APP_DIR)/app.js"' 'Icon=utilities-system-monitor' 'Categories=Utility;' > "$(DATA_HOME)/applications/$(APP_ID).desktop"
 
 extension:
 	mkdir -p build
