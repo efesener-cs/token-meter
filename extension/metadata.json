@@ -1,0 +1,7 @@
+{
+  "uuid": "token-meter@efesener-cs",
+  "name": "Token Meter",
+  "description": "Show local Codex token usage and estimated OpenAI API cost.",
+  "shell-version": ["51"],
+  "version": 1
+}
